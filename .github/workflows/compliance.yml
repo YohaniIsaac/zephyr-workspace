@@ -1,0 +1,128 @@
+name: Compliance Checks
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  compliance:
+    name: Compliance Checks
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    # Imagen pública en ghcr.io — no requiere autenticación
+    container:
+      image: ghcr.io/yohaniisaac/zephyr-ci:v4.3.0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # ===== CLANG-FORMAT =====
+      - name: Clang-format
+        id: clangformat
+        continue-on-error: true
+        run: python3 scripts/checks/check_compliance.py -m clangformat -n
+
+      # ===== CHECKPATCH =====
+      - name: Checkpatch
+        id: checkpatch
+        continue-on-error: true
+        run: python3 scripts/checks/check_compliance.py -m checkpatch -n
+
+      # ===== CMAKE STYLE =====
+      - name: CMake Style
+        id: cmakestyle
+        continue-on-error: true
+        run: python3 scripts/checks/check_compliance.py -m cmakestyle -n
+
+      # ===== RUFF (Python) =====
+      - name: Ruff
+        id: ruff
+        continue-on-error: true
+        run: python3 scripts/checks/check_compliance.py -m ruff -n
+
+      # ===== PYLINT (Python) =====
+      - name: Pylint
+        id: pylint
+        continue-on-error: true
+        run: python3 scripts/checks/check_compliance.py -m pylint -n
+
+      # ===== KCONFIG =====
+      - name: Kconfig
+        id: kconfig
+        continue-on-error: true
+        env:
+          ZEPHYR_BASE: /opt/zephyr-project/zephyr
+          WORKSPACE_BASE: ${{ github.workspace }}
+        run: python3 scripts/checks/check_compliance.py -m kconfig -n
+
+      # ===== COCCINELLE =====
+      - name: Coccinelle
+        id: coccinelle
+        continue-on-error: true
+        run: python3 scripts/checks/check_compliance.py -m coccinelle -n
+
+      # ===== BUILD (main_node) =====
+      - name: Build main_node (QEMU)
+        id: build_main
+        continue-on-error: true
+        env:
+          ZEPHYR_BASE: /opt/zephyr-project/zephyr
+          ZEPHYR_SDK_INSTALL_DIR: /opt/zephyr-sdk-0.17.4
+        run: |
+          if [ -f "main_node/prj.conf" ]; then
+            west build -p always -b qemu_cortex_m3 main_node
+          else
+            echo "main_node not ready for build yet, skipping"
+          fi
+
+      # ===== RESULTADO FINAL =====
+      - name: Report results
+        if: always()
+        run: |
+          FAILED=0
+          checks="clangformat checkpatch cmakestyle ruff pylint kconfig coccinelle"
+
+          for check in $checks; do
+            file="${check^}.txt"
+            # Capitalizar primera letra para coincidir con nombre del archivo
+            case $check in
+              clangformat) file="ClangFormat.txt" ;;
+              checkpatch)  file="Checkpatch.txt" ;;
+              cmakestyle)  file="CMakeStyle.txt" ;;
+              ruff)        file="Ruff.txt" ;;
+              pylint)      file="Pylint.txt" ;;
+              kconfig)     file="Kconfig.txt" ;;
+              coccinelle)  file="Coccinelle.txt" ;;
+            esac
+
+            if [ -f "$file" ] && [ -s "$file" ]; then
+              echo "::error::${file%.txt} check failed"
+              cat "$file"
+              FAILED=1
+            else
+              echo "✅ ${file%.txt}: passed"
+            fi
+          done
+
+          if [ "${{ steps.build_main.outcome }}" = "failure" ]; then
+            echo "::error::Build main_node failed"
+            FAILED=1
+          else
+            echo "✅ Build main_node: passed"
+          fi
+
+          [ $FAILED -eq 0 ] && echo "" && echo "🎉 All checks passed!"
+          exit $FAILED
+
+      - name: Cleanup
+        if: always()
+        run: rm -f *.txt *.xml 2>/dev/null || true
