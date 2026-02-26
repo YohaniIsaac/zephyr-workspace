@@ -1,11 +1,11 @@
 name: Compliance Checks
 
 on:
-  push:
-    branches: [main, dev]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+  workflow_dispatch:  # desactivado — activar manualmente o restaurar triggers cuando el self-hosted runner esté listo
+  # push:
+  #   branches: [main, dev]
+  # pull_request:
+  #   branches: [main]
 
 jobs:
   compliance:
